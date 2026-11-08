@@ -200,6 +200,14 @@ func (r *legacyPacketReader) readString() (string, error) {
 }
 
 func (proxy *Proxy) handleLegacyRequest(conn Conn, connRemoteAddr net.Addr, request legacyRequest) error {
+	if request.Kind == legacyRequestLogin {
+		release, admitted := proxy.reserveAdmission()
+		if !admitted {
+			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			return proxy.writeLegacyDisconnect(conn, request, connRemoteAddr)
+		}
+		defer release()
+	}
 	proxyDomain := proxy.DomainName()
 	proxyTo := proxy.ProxyTo()
 	proxyUID := proxy.UID()

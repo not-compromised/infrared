@@ -62,10 +62,11 @@ func (cfg *ProxyConfig) Dialer() (*Dialer, error) {
 }
 
 type DockerConfig struct {
-	DNSServer     string `json:"dnsServer"`
-	ContainerName string `json:"containerName"`
-	Timeout       int    `json:"timeout"`
-	Portainer     struct {
+	CheckBackendPlayers bool   `json:"checkBackendPlayers"`
+	DNSServer           string `json:"dnsServer"`
+	ContainerName       string `json:"containerName"`
+	Timeout             int    `json:"timeout"`
+	Portainer           struct {
 		Address    string `json:"address"`
 		EndpointID string `json:"endpointId"`
 		Username   string `json:"username"`

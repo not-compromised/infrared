@@ -279,9 +279,10 @@ func createProxyProtocolHeader() proxyproto.Header {
 	}
 }
 
-func proxyProtoListen(portEnd int) (string, *testError) {
+func proxyProtoListen(portEnd int, ready chan<- struct{}) (string, *testError) {
 	listenAddr := serverAddr(portEnd)
 	listener, err := Listen(listenAddr)
+	close(ready)
 	if err != nil {
 		return "", &testError{err, fmt.Sprintf("Can't listen to %v", listenAddr)}
 	}
@@ -436,6 +437,7 @@ func TestProxyProtocol(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			errorCh := make(chan *testError)
 			resultCh := make(chan bool)
+			backendReady := make(chan struct{})
 			wg := &sync.WaitGroup{}
 
 			wg.Add(1)
@@ -453,7 +455,7 @@ func TestProxyProtocol(t *testing.T) {
 			}(wg)
 
 			go func() {
-				ip, err := proxyProtoListen(tc.portEnd)
+				ip, err := proxyProtoListen(tc.portEnd, backendReady)
 				if err != nil {
 					errorCh <- err
 					return
@@ -461,6 +463,7 @@ func TestProxyProtocol(t *testing.T) {
 				resultCh <- ip == tc.expectingIp
 			}()
 			wg.Wait()
+			<-backendReady
 			go func() {
 
 				pk := statusHandshakePort(tc.portEnd)
@@ -485,6 +488,8 @@ func TestProxyProtocol(t *testing.T) {
 				if r != tc.shouldMatch {
 					t.Errorf("got: %v; want: %v", r, tc.shouldMatch)
 				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("proxy protocol backend did not receive the routed connection")
 			}
 
 		})

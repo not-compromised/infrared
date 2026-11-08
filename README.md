@@ -95,7 +95,28 @@ $ docker build --no-cache -t haveachin/infrared:latest https://github.com/haveac
 |---------------|--------|----------|------------|-----------------------------------------------------------------------------|
 | dnsServer     | String | false    | 127.0.0.11 | The address of the DNS that resolves the container names.                   |
 | containerName | String | true     |            | The name of the container that should be automatically started/stopped.     |
+| checkBackendPlayers | Boolean | false | false | Query the backend's modern server-list player count before idle shutdown. Positive or unknown presence retains the backend. |
 | portainer     | Object | false    |            | Optional [Portainer](#Portainer) configuration for authorization management.|
+
+With `checkBackendPlayers` enabled, the first observed zero player count starts
+the configured `docker.timeout` interval in milliseconds. Infrared probes
+approximately every 15 seconds and requires a fresh zero before stopping.
+Positive or unknown presence resets the interval. Status replies have a
+three-second deadline and a two-MiB packet limit. Persistent query failures
+retain the backend and produce warnings.
+
+Enable this only for backends that support modern Minecraft server-list
+status and report native bot players in `players.online`. Routes sharing a
+container must agree on this option, backend address, and idle timeout.
+Legacy routes retain their existing behavior when the option is omitted.
+
+Status is a snapshot. Native bot acquisition can race the final zero, and
+short sessions between probes can go unseen. This option guarantees an
+interval of observed emptiness, not an uninterrupted interval since every
+actual logout. Controllers must recover after a backend restart without
+replaying gameplay actions. Frontend admissions share the stop reservation
+and receive a retry response once shutdown is committed. Docker stop requests
+allow the container's configured save grace before reconciliation.
 
 #### Portainer
 
