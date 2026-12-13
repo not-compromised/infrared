@@ -68,6 +68,10 @@ func (gateway *Gateway) KeepProcessActive() {
 
 // Close closes all listeners
 func (gateway *Gateway) Close() {
+	gateway.Proxies.Range(func(_, value interface{}) bool {
+		value.(*Proxy).unregisterLifecycle()
+		return true
+	})
 	gateway.listeners.Range(func(k, v interface{}) bool {
 		gateway.closed <- true
 		_ = v.(Listener).Close()
@@ -83,6 +87,7 @@ func (gateway *Gateway) CloseProxy(proxyUID string) {
 	}
 	proxiesActive.Dec()
 	proxy := v.(*Proxy)
+	proxy.unregisterLifecycle()
 
 	closeListener := true
 	gateway.Proxies.Range(func(k, v interface{}) bool {
@@ -106,6 +111,9 @@ func (gateway *Gateway) CloseProxy(proxyUID string) {
 }
 
 func (gateway *Gateway) RegisterProxy(proxy *Proxy) error {
+	if err := proxy.registerLifecycle(); err != nil {
+		return err
+	}
 	// Register new Proxy
 	proxyUID := proxy.UID()
 	log.Println("Registering proxy with UID", proxyUID)
@@ -117,7 +125,13 @@ func (gateway *Gateway) RegisterProxy(proxy *Proxy) error {
 	}
 
 	proxy.Config.changeCallback = func() {
+		if err := proxy.registerLifecycle(); err != nil {
+			log.Printf("Invalid lifecycle configuration for %s: %v", proxyUID, err)
+			proxy.timeoutProcess()
+			return
+		}
 		if proxyUID == proxy.UID() {
+			proxy.timeoutProcess()
 			return
 		}
 		gateway.CloseProxy(proxyUID)

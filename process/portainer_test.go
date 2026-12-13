@@ -31,7 +31,7 @@ func TestPortainerAuthenticatesAndControlsContainer(t *testing.T) {
 			stops++
 			w.WriteHeader(http.StatusNoContent)
 		case strings.HasSuffix(r.URL.Path, "/containers/target/json"):
-			fmt.Fprint(w, `{"Id":"target","State":{"Running":true}}`)
+			fmt.Fprint(w, `{"Id":"target","Config":{"StopTimeout":150},"State":{"Running":true}}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

@@ -41,6 +41,11 @@ type containerState struct {
 	mu                sync.Mutex
 	players           map[Conn]string
 	cancelTimeoutFunc func()
+	routes            map[*Proxy]bool
+	generation        uint64
+	pending           int
+	stopping          bool
+	emptySince        time.Time
 }
 
 var (
@@ -49,8 +54,8 @@ var (
 )
 
 func (proxy *Proxy) Process() process.Process {
-	proxy.Config.RLock()
-	defer proxy.Config.RUnlock()
+	proxy.Config.Lock()
+	defer proxy.Config.Unlock()
 	if proxy.Config.process != nil {
 		return proxy.Config.process
 	}
@@ -103,8 +108,8 @@ func (proxy *Proxy) ProxyTo() string {
 }
 
 func (proxy *Proxy) Dialer() (*Dialer, error) {
-	proxy.Config.RLock()
-	defer proxy.Config.RUnlock()
+	proxy.Config.Lock()
+	defer proxy.Config.Unlock()
 	return proxy.Config.Dialer()
 }
 
@@ -193,7 +198,7 @@ func (proxy *Proxy) containerState() *containerState {
 	defer containerStatesMu.Unlock()
 	state, ok := containerStates[key]
 	if !ok {
-		state = &containerState{players: map[Conn]string{}}
+		state = &containerState{players: map[Conn]string{}, routes: map[*Proxy]bool{}}
 		containerStates[key] = state
 	}
 	return state
@@ -229,6 +234,15 @@ func (proxy *Proxy) handleConn(conn Conn, connRemoteAddr net.Addr) error {
 	hs, err := handshaking.UnmarshalServerBoundHandshake(pk)
 	if err != nil {
 		return err
+	}
+	if hs.IsLoginRequest() {
+		release, admitted := proxy.reserveAdmission()
+		if !admitted {
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+			return proxy.handleLoginRequest(conn)
+		}
+		defer release()
+		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 	}
 
 	proxyDomain := proxy.DomainName()
@@ -295,6 +309,7 @@ func (proxy *Proxy) handleConn(conn Conn, connRemoteAddr net.Addr) error {
 		if err != nil {
 			return err
 		}
+		_ = conn.SetReadDeadline(time.Time{})
 		proxy.addPlayer(conn, username)
 		proxy.logEvent(callback.PlayerJoinEvent{
 			Username:      username,
@@ -361,66 +376,6 @@ func (proxy *Proxy) startProcessIfNotRunning() error {
 	log.Println("[i] Starting container for", proxy.UID())
 	proxy.logEvent(callback.ContainerStartEvent{ProxyUID: proxy.UID()})
 	return proxy.Process().Start()
-}
-
-func (proxy *Proxy) timeoutProcess() {
-	if proxy.Process() == nil {
-		return
-	}
-
-	if proxy.DockerTimeout() <= 0 {
-		return
-	}
-
-	state := proxy.containerState()
-	state.mu.Lock()
-	defer state.mu.Unlock()
-
-	// Players may still be connected through another alias of this container.
-	if len(state.players) > 0 {
-		return
-	}
-
-	if state.cancelTimeoutFunc != nil {
-		state.cancelTimeoutFunc()
-		state.cancelTimeoutFunc = nil
-	}
-
-	log.Printf("[i] Starting container timeout %s on %s", proxy.DockerTimeout(), proxy.UID())
-	timer := time.AfterFunc(proxy.DockerTimeout(), func() {
-		state.mu.Lock()
-		if len(state.players) > 0 {
-			state.mu.Unlock()
-			log.Println("[i] Skipping container stop; players still connected on", proxy.UID())
-			return
-		}
-		state.cancelTimeoutFunc = nil
-		state.mu.Unlock()
-
-		log.Println("[i] Stopping container on", proxy.UID())
-		proxy.logEvent(callback.ContainerStopEvent{ProxyUID: proxy.UID()})
-		if err := proxy.Process().Stop(); err != nil {
-			log.Printf("[w] Failed to stop the container for %s; error: %s", proxy.UID(), err)
-		}
-	})
-
-	state.cancelTimeoutFunc = func() {
-		if timer.Stop() {
-			log.Println("[i] Timout stopped for", proxy.UID())
-		}
-	}
-}
-
-func (proxy *Proxy) cancelProcessTimeout() {
-	state := proxy.containerState()
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if state.cancelTimeoutFunc == nil {
-		return
-	}
-
-	state.cancelTimeoutFunc()
-	state.cancelTimeoutFunc = nil
 }
 
 func (proxy *Proxy) sniffUsername(conn, rconn Conn, connRemoteAddr net.Addr) (string, error) {

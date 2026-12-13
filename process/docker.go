@@ -42,10 +42,29 @@ func (proc docker) Start() error {
 func (proc docker) Stop() error {
 	containerID, err := proc.resolveContainerName()
 	if err != nil {
-		return err
+		return stopNotSentError{err}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), contextTimeout)
+	inspectContext, inspectCancel := context.WithTimeout(context.Background(), contextTimeout)
+	info, err := proc.client.ContainerInspect(inspectContext, containerID, client.ContainerInspectOptions{})
+	inspectCancel()
+	if err != nil {
+		return stopNotSentError{err}
+	}
+	if info.Container.Config == nil {
+		return stopNotSentError{fmt.Errorf("container stop grace is unknown")}
+	}
+	grace := 10
+	if info.Container.Config.StopTimeout != nil {
+		grace = *info.Container.Config.StopTimeout
+	}
+	if grace < 0 {
+		grace = 3600
+	}
+	if int64(grace) > int64((time.Duration(1<<63-1)-30*time.Second)/time.Second) {
+		return stopNotSentError{fmt.Errorf("container stop grace exceeds request budget range")}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(grace)*time.Second+30*time.Second)
 	defer cancel()
 
 	_, err = proc.client.ContainerStop(ctx, containerID, client.ContainerStopOptions{})

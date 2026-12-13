@@ -84,7 +84,7 @@ func (portainer portainer) Stop() error {
 	}
 
 	if err := portainer.authenticate(); err != nil {
-		return fmt.Errorf("could not authorize; %s", err)
+		return stopNotSentError{fmt.Errorf("could not authorize; %w", err)}
 	}
 
 	return portainer.docker.Stop()
